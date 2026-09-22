@@ -7,14 +7,16 @@
     "start": "node build/index.js",
     "dev": "ts-node-dev --respawn --transpileOnly src/index.ts",
     "build": "tsc -p . --outDir build --rootDir src",
-    "test": "jest --watchAll --no-cache"
+    "test": "jest --watchAll --no-cache",
+    "test:ci": "jest --ci --runInBand --detectOpenHandles --testTimeout=30000"
   },
   "jest": {
     "preset": "ts-jest",
     "testEnvironment": "node",
-    "setupFilesAfterEnv": [
-      "./src/test/setup.ts"
-    ]
+    "roots": [
+      "<rootDir>/src"
+    ],
+    "clearMocks": true
   },
   "keywords": [],
   "author": "",
