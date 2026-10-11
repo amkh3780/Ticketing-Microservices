@@ -2,58 +2,80 @@ name: CI
 
 on:
   push:
-    branches: ["*"]
   pull_request:
-    branches: ["*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build-and-test:
+  services:
+    name: service / ${{ matrix.service }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [auth, tickets, orders, payments, expiration, client]
+    defaults:
+      run:
+        working-directory: ${{ matrix.service }}
     env:
-      CI: true
-      STRIPE_TESTING_KEY: sk_test_dummy
-      JWT_KEY: test_jwt_key
-      MONGOMS_VERSION: "7.0.14"
-      MONGOMS_STORAGE_ENGINE: "wiredTiger"
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      MONGOMS_VERSION: '7.0.14'
+      MONGOMS_STORAGE_ENGINE: wiredTiger
+      MONGOMS_DISTRO: ubuntu-22.04
+      MONGOMS_DOWNLOAD_DIR: ${{ github.workspace }}/.cache/mongodb-binaries
     steps:
-      - uses: actions/checkout@v4
-      - name: Install OpenSSL 1.1 compatibility (mongodb-memory-server)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y wget ca-certificates libssl-dev || true
-          wget -q -O /tmp/libssl1.1.deb "http://security.ubuntu.com/ubuntu/pool/main/o/openssl1.1/libssl1.1_1.1.1f-1ubuntu2.16_amd64.deb" || true
-          if [ -f /tmp/libssl1.1.deb ]; then
-            sudo dpkg -i /tmp/libssl1.1.deb || sudo apt-get -f install -y || true
-          fi
-          sudo ln -sf /usr/lib/x86_64-linux-gnu/libssl.so.3 /usr/lib/x86_64-linux-gnu/libssl.so.1.1 || true
-          sudo ln -sf /usr/lib/x86_64-linux-gnu/libcrypto.so.3 /usr/lib/x86_64-linux-gnu/libcrypto.so.1.1 || true
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "20"
-          cache: "npm"
-          cache-dependency-path: "**/package-lock.json"
-      - name: Install deps (services)
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ${{ matrix.service }}/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build
+        run: npm run build
+      - name: Unit and service tests (no external payment API)
+        if: matrix.service != 'client'
+        run: npm run test:ci
+
+  manifests:
+    name: manifests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install manifest checker dependency
+        run: python3 -m pip install -r tools/ci/requirements.txt
+      - name: Test manifest checker and render all overlays
         run: |
-          for dir in auth tickets orders payments expiration client; do
-            echo "Installing in $dir"
-            cd "$dir"
-            npm ci
-            cd ..
-          done
-      - name: Build services
+          python3 -m unittest discover -s tools/ci -p 'test_*.py'
+          python3 tools/ci/check_manifests.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rendered-manifests
+          path: build/manifests/
+          retention-days: 7
+          if-no-files-found: error
+
+  required:
+    name: required
+    if: always()
+    needs: [services, manifests]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every check to pass
+        env:
+          SERVICES_RESULT: ${{ needs.services.result }}
+          MANIFESTS_RESULT: ${{ needs.manifests.result }}
         run: |
-          for dir in auth tickets orders payments expiration client; do
-            echo "Building $dir"
-            cd "$dir"
-            npm run build
-            cd ..
-          done
-      - name: Test services
-        run: |
-          for dir in auth tickets orders payments expiration; do
-            echo "Testing $dir"
-            cd "$dir"
-            npm test -- --runInBand --detectOpenHandles --forceExit --testTimeout=30000
-            cd ..
-          done
+          test "$SERVICES_RESULT" = success
+          test "$MANIFESTS_RESULT" = success
