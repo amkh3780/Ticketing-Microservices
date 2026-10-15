@@ -99,6 +99,7 @@ it("returns a 201 with valid inputs", async () => {
     .set("Cookie", global.signin(userId))
     .send({ token: 'tok_visa', orderId: order.id })
     .expect(201);
+  expect(stripe.charges.create).toHaveBeenCalledTimes(1);
   expect(stripe.charges.create).toHaveBeenCalledWith(
     { currency: "usd", amount: price * 100, source: "tok_visa" },
     { idempotencyKey: order.id }
@@ -148,6 +149,11 @@ it("does not save a payment when the gateway rejects the charge", async () => {
   await request(app).post("/api/payments")
     .set("Cookie", global.signin(userId))
     .send({ token: "tok_visa", orderId: order.id }).expect(400);
+  expect(stripe.charges.create).toHaveBeenCalledTimes(1);
+  expect(stripe.charges.create).toHaveBeenCalledWith(
+    { currency: "usd", amount: 1000, source: "tok_visa" },
+    { idempotencyKey: order.id }
+  );
   expect(await Payment.countDocuments()).toBe(0);
   expect(natsWrapper.client.publish).not.toHaveBeenCalled();
 });
