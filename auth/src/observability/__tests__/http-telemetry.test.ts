@@ -3,19 +3,19 @@ import request from 'supertest';
 import { EventEmitter } from 'events';
 import type { Request, Response } from 'express';
 import { SpanStatusCode } from '@opentelemetry/api';
-import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { TracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace';
 import { MeterProvider, InMemoryMetricExporter, PeriodicExportingMetricReader, AggregationTemporality } from '@opentelemetry/sdk-metrics';
 import { httpTelemetry } from '../http-telemetry';
 import { startTelemetry } from '../runtime';
 
 let spans: InMemorySpanExporter;
 let metrics: InMemoryMetricExporter;
-let traces: BasicTracerProvider;
+let traces: TracerProvider;
 let meters: MeterProvider;
 
 beforeEach(() => {
   spans = new InMemorySpanExporter();
-  traces = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(spans)] });
+  traces = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: spans })] });
   metrics = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
   meters = new MeterProvider({ readers: [new PeriodicExportingMetricReader({ exporter: metrics, exportIntervalMillis: 60000 })] });
 });
@@ -48,6 +48,8 @@ it.each([200, 400, 500])('records status %i without treating client errors as se
   expect(count.dataPoints).toHaveLength(1);
   expect(count.dataPoints[0].value).toBe(1);
   expect(duration.dataPoints).toHaveLength(1);
+  expect((duration.dataPoints[0].value as { buckets: { boundaries: number[] } }).buckets.boundaries)
+    .toEqual([0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]);
   expect(JSON.stringify([span.attributes, exported])).not.toMatch(/secret|private-user-id|authorization|cookie/);
 });
 
