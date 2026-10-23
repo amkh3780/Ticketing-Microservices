@@ -141,13 +141,13 @@ Use the CI overlay to run without TLS or PVCs and with dummy secrets:
 
 ```bash
 # Apply CI-friendly manifests (no TLS, emptyDir storage)
-kustomize build infra/k8s/overlays/ci | kubectl apply -f -
+kubectl kustomize infra/k8s-ci | kubectl apply -f -
 ```
 
 Notes:
 - TLS is disabled in the CI overlay; do not use in prod.
 - PVCs are removed in favor of emptyDir for KIND/CI; data is ephemeral.
-- Secrets use deterministic placeholder values from `infra/k8s/secrets.yaml`.
+- Secrets use deterministic dummy values in `infra/k8s-ci/ci-secrets.yaml`; never use these in production.
 - Services still expect NATS/Mongo/Redis auth per the manifests.
 
-GitHub Actions CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm run build`, and tests for all services (excluding client tests) using Node 20.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs locked installs, builds and service tests using Node 22. It also checks the base and canonical CI overlay manifest contracts. See [the CI and rollback runbook](docs/CI_AND_ROLLBACK.md) for commands and validation limits.
