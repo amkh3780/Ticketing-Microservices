@@ -1,0 +1,50 @@
+# Dedicated cluster + ephemeral volume + synthetic data. No host port is exposed.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mongo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: mongo}
+  template:
+    metadata:
+      labels: {app: mongo}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      containers:
+        - name: mongo
+          image: mongo:7.0.14
+          imagePullPolicy: IfNotPresent
+          args: ['--bind_ip_all', '--wiredTigerCacheSizeGB', '0.25']
+          ports:
+            - {containerPort: 27017, name: mongo}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: '1', memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            exec:
+              command: [mongosh, --quiet, --eval, 'quit(db.adminCommand({ping:1}).ok ? 0 : 1)']
+            periodSeconds: 3
+            failureThreshold: 10
+          volumeMounts:
+            - {name: database, mountPath: /data/db}
+      volumes:
+        - name: database
+          emptyDir: {sizeLimit: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo
+spec:
+  selector: {app: mongo}
+  ports:
+    - {name: mongo, port: 27017, targetPort: mongo}
