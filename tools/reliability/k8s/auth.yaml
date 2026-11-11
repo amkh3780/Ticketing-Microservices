@@ -43,7 +43,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           startupProbe:
-            httpGet: {path: /api/users/readyz, port: http}
+            httpGet: {path: /api/users/healthz, port: http}
             periodSeconds: 2
             failureThreshold: 60
           readinessProbe:
