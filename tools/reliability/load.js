@@ -11,6 +11,7 @@ const password = 'synthetic-test-only';
 const headers = {'Content-Type': 'application/json'};
 
 export const options = {
+  summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
   scenarios: {
     auth_rehearsal: {
       executor: 'constant-arrival-rate', rate: 1, timeUnit: '1s', duration,
