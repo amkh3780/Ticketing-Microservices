@@ -1,0 +1,200 @@
+# Synthetic deterministic rule fixtures; no production measurements.
+rule_files:
+- rules.yaml
+evaluation_interval: 5s
+tests:
+- name: healthy traffic, no false alerts and healthy SLI values
+  interval: 1m
+  input_series:
+  - &id001
+    series: up{job="auth-collector",instance="collector:9464"}
+    values: 1x8
+  - series: http_server_request_count_total{service_name="ticketing-auth",http_route="/api/users/currentuser",http_response_status_code="200"}
+    values: 0+300x8
+  - series: http_server_request_duration_seconds_bucket{service_name="ticketing-auth",http_route="/api/users/currentuser",le="0.5"}
+    values: 0+300x8
+  - series: http_server_request_duration_seconds_bucket{service_name="ticketing-auth",http_route="/api/users/currentuser",le="+Inf"}
+    values: 0+300x8
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TicketingCollectorUnavailable
+    exp_alerts: []
+  - eval_time: 4m
+    alertname: TicketingAuthTelemetryMissing
+    exp_alerts: []
+  - eval_time: 4m
+    alertname: TicketingAuthServerErrorRatioHigh
+    exp_alerts: []
+  - eval_time: 4m
+    alertname: TicketingAuthLatencyHigh
+    exp_alerts: []
+  promql_expr_test:
+  - expr: ticketing_auth:http_requests:rate2m
+    eval_time: 4m
+    exp_samples:
+    - labels: ticketing_auth:http_requests:rate2m
+      value: 5
+  - expr: ticketing_auth:http_server_errors:ratio2m
+    eval_time: 4m
+    exp_samples:
+    - labels: ticketing_auth:http_server_errors:ratio2m
+      value: 0
+- name: sustained 10 percent 5xx fires only after the pending window
+  interval: 1m
+  input_series:
+  - *id001
+  - series: http_server_request_count_total{service_name="ticketing-auth",http_route="/api/users/currentuser",http_response_status_code="200"}
+    values: 0+270x8
+  - series: http_server_request_count_total{service_name="ticketing-auth",http_route="/api/users/currentuser",http_response_status_code="500"}
+    values: 0+30x8
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: TicketingAuthServerErrorRatioHigh
+    exp_alerts: []
+  - eval_time: 4m
+    alertname: TicketingAuthServerErrorRatioHigh
+    exp_alerts:
+    - exp_labels: &id002
+        service: ticketing-auth
+        severity: warning
+      exp_annotations:
+        summary: Auth server error ratio exceeds the demo threshold
+        description: More than 5 percent of non-probe requests returned 5xx for two
+          minutes at more than 0.5 requests per second. Inspect the response breakdown
+          and recent changes.
+- name: slow histogram fires p95 alert after two minutes
+  interval: 1m
+  input_series:
+  - *id001
+  - series: http_server_request_count_total{service_name="ticketing-auth",http_route="/api/users/currentuser",http_response_status_code="200"}
+    values: 0+300x8
+  - series: http_server_request_duration_seconds_bucket{service_name="ticketing-auth",http_route="/api/users/currentuser",le="0.5"}
+    values: 0+240x8
+  - series: http_server_request_duration_seconds_bucket{service_name="ticketing-auth",http_route="/api/users/currentuser",le="1"}
+    values: 0+300x8
+  - series: http_server_request_duration_seconds_bucket{service_name="ticketing-auth",http_route="/api/users/currentuser",le="+Inf"}
+    values: 0+300x8
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: TicketingAuthLatencyHigh
+    exp_alerts: []
+  - eval_time: 4m
+    alertname: TicketingAuthLatencyHigh
+    exp_alerts:
+    - exp_labels: *id002
+      exp_annotations:
+        summary: Auth p95 latency exceeds the demo threshold
+        description: Estimated non-probe p95 exceeded 0.5 seconds for two minutes
+          at more than 0.5 requests per second. Inspect application and database latency
+          before changing capacity.
+- name: high-error probes do not contaminate business SLIs
+  interval: 1m
+  input_series:
+  - *id001
+  - series: http_server_request_count_total{service_name="ticketing-auth",http_route="/api/users/currentuser",http_response_status_code="200"}
+    values: 0+300x8
+  - series: http_server_request_count_total{service_name="ticketing-auth",http_route="/api/users/healthz",http_response_status_code="500"}
+    values: 0+6000x8
+  - series: http_server_request_count_total{service_name="ticketing-auth",http_route="/api/users/readyz",http_response_status_code="500"}
+    values: 0+6000x8
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TicketingAuthServerErrorRatioHigh
+    exp_alerts: []
+  promql_expr_test:
+  - expr: ticketing_auth:http_requests:rate2m
+    eval_time: 4m
+    exp_samples:
+    - labels: ticketing_auth:http_requests:rate2m
+      value: 5
+- name: low traffic cannot turn one failing request into a noisy ratio alert
+  interval: 1m
+  input_series:
+  - *id001
+  - series: http_server_request_count_total{service_name="ticketing-auth",http_route="/api/users/currentuser",http_response_status_code="500"}
+    values: 0+1x8
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TicketingAuthServerErrorRatioHigh
+    exp_alerts: []
+- name: reachable collector but absent app telemetry is reported
+  interval: 1m
+  input_series:
+  - *id001
+  alert_rule_test:
+  - eval_time: 30s
+    alertname: TicketingAuthTelemetryMissing
+    exp_alerts: []
+  - eval_time: 2m
+    alertname: TicketingAuthTelemetryMissing
+    exp_alerts:
+    - exp_labels:
+        service: ticketing-auth
+        severity: warning
+        service_name: ticketing-auth
+      exp_annotations:
+        summary: Auth request telemetry is missing
+        description: Collector is reachable but has no auth request series. Check
+          OTLP configuration and service health; send a probe after startup. Exporter
+          series expire after 60 seconds without updates.
+  - eval_time: 2m
+    alertname: TicketingCollectorUnavailable
+    exp_alerts: []
+- name: failed scrape fires collector alert and suppresses missing-app noise
+  interval: 30s
+  input_series:
+  - series: up{job="auth-collector",instance="collector:9464"}
+    values: 0 0 1 1 1
+  alert_rule_test:
+  - eval_time: 0s
+    alertname: TicketingCollectorUnavailable
+    exp_alerts: []
+  - eval_time: 30s
+    alertname: TicketingCollectorUnavailable
+    exp_alerts:
+    - exp_labels:
+        job: auth-collector
+        instance: collector:9464
+        component: collector
+        severity: critical
+      exp_annotations: &id003
+        summary: Auth Collector cannot be scraped
+        description: Check the local Collector container, network and Prometheus scrape
+          target before interpreting application panels.
+  - eval_time: 90s
+    alertname: TicketingCollectorUnavailable
+    exp_alerts: []
+  - eval_time: 30s
+    alertname: TicketingAuthTelemetryMissing
+    exp_alerts: []
+- name: missing scrape target is also an unavailable collector
+  interval: 1m
+  input_series: []
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: TicketingCollectorUnavailable
+    exp_alerts:
+    - exp_labels:
+        job: auth-collector
+        component: collector
+        severity: critical
+      exp_annotations: *id003
+  - eval_time: 1m
+    alertname: TicketingAuthTelemetryMissing
+    exp_alerts: []
+- name: counter reset does not generate a negative rate or spurious error
+  interval: 1m
+  input_series:
+  - *id001
+  - series: http_server_request_count_total{service_name="ticketing-auth",http_route="/api/users/currentuser",http_response_status_code="200"}
+    values: 0 300 600 0 300 600 900 1200
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TicketingAuthServerErrorRatioHigh
+    exp_alerts: []
+  promql_expr_test:
+  - expr: ticketing_auth:http_requests:rate2m
+    eval_time: 4m
+    exp_samples:
+    - labels: ticketing_auth:http_requests:rate2m
+      value: 2.5

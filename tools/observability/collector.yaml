@@ -21,7 +21,7 @@ exporters:
     translation_strategy: UnderscoreEscapingWithSuffixes
     metric_expiration: 60s
     resource_constant_labels:
-      included: [service.name]
+      included: [service.name, service.instance.id]
 
 service:
   pipelines:
