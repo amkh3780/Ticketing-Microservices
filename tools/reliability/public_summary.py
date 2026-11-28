@@ -61,20 +61,26 @@ def summarize(result, k6):
         'passed': boolean(result['passed']),
         'cleanup_verified': boolean(result.get('cleanup_verified', False)),
         'missing_local_image_observed': result.get('fault', {}).get('observed_waiting_reason') == 'ErrImageNeverPull',
-        'rollout_failure_exit_code': number(result['fault']['expected_exit']),
-        'auth_pod_identity_preserved': result['auth_pods_before_database_loss'] == result['auth_pods_after_database_recovery'],
-        'auth_restarts_during_database_scenario': number(result['auth_restarts_during_database_scenario']),
         'publication_note': 'Whitelisted aggregate checks only; raw evidence, addresses, resource IDs/names, commands, environment, paths and kubeconfig remain local.',
     }
+    if 'expected_exit' in result.get('fault', {}):
+        public['rollout_failure_exit_code'] = number(result['fault']['expected_exit'])
+    if 'auth_pods_before_database_loss' in result and 'auth_pods_after_database_recovery' in result:
+        public['auth_pod_identity_preserved'] = result['auth_pods_before_database_loss'] == result['auth_pods_after_database_recovery']
+    if 'auth_restarts_during_database_scenario' in result:
+        public['auth_restarts_during_database_scenario'] = number(result['auth_restarts_during_database_scenario'])
     for key in ('rollback_to_verified_recovery_seconds', 'database_loss_detection_seconds',
                 'database_restore_to_verified_recovery_seconds'):
-        public[key] = number(result[key])
+        if key in result:
+            public[key] = number(result[key])
     public['smoke_checks'] = {
         key: {'passed': boolean(result[key]['passed']), 'seconds': number(result[key]['seconds'])}
-        for key in ('baseline_smoke', 'recovery_smoke', 'database_recovery_smoke')
+        for key in ('baseline_smoke', 'recovery_smoke', 'database_recovery_smoke') if key in result
     }
     public['load'] = {}
     for metric, fields in VALUES.items():
+        if metric not in k6.get('metrics', {}):
+            continue
         raw = k6['metrics'][metric]
         public['load'][metric] = {'values': {field: number(raw['values'][field]) for field in fields}}
         if metric in THRESHOLDS:
@@ -85,6 +91,9 @@ def summarize(result, k6):
         {'step': event['step'], 'seconds': number(event['seconds']), 'exit_code': number(event['exit_code'])}
         for event in result['events'] if event['step'] in STEPS
     ]
+    public['summary_complete'] = all(metric in public['load'] for metric in VALUES)
+    if not public['summary_complete']:
+        public['passed'] = False
     return public
 
 
@@ -94,7 +103,8 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
     result = json.loads((args.raw_directory / 'result.json').read_text())
-    k6 = json.loads((args.raw_directory / 'k6-summary.json').read_text())
+    metrics_path = args.raw_directory / 'k6-summary.json'
+    k6 = json.loads(metrics_path.read_text()) if metrics_path.exists() else {'metrics': {}}
     public = summarize(result, k6)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(public, indent=2) + '\n')

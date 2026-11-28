@@ -34,6 +34,16 @@ class PublicEvidenceBoundary(unittest.TestCase):
         self.assertTrue(public['auth_pod_identity_preserved'])
         self.assertEqual(public['steps'], [{'step': 'rollback', 'seconds': 1, 'exit_code': 0}])
 
+    def test_early_failure_can_publish_safe_partial_checks(self):
+        result, _, canary = self.fixture()
+        result['passed'] = False
+        del result['fault']
+        del result['auth_pods_after_database_recovery']
+        public = summarize(result, {'metrics': {}})
+        self.assertFalse(public['passed'])
+        self.assertFalse(public['summary_complete'])
+        self.assertNotIn(canary, json.dumps(public))
+
     def test_string_in_numeric_field_fails_closed(self):
         result, k6, canary = self.fixture()
         k6['metrics']['http_reqs']['values']['count'] = canary

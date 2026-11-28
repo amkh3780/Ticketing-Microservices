@@ -141,3 +141,25 @@ python3 -m unittest discover -s tools/reliability -p 'test_*.py'
 The publication tests inject arbitrary private metadata and non-numeric values to
 ensure unexpected raw fields are dropped and invalid aggregate types fail closed.
 Never upload the whole `build/reliability` directory as a public CI artifact.
+
+## GitHub Actions
+
+`Reliability` runs deterministic Python publication/cleanup tests, overlay rendering
+and a pinned k6 script inspection for relevant pull requests and master changes.
+Those offline jobs create no Kubernetes cluster and send no load.
+
+The full runtime job runs **only** through `workflow_dispatch` with `full_run=true`.
+It downloads official Kind 0.33.0 and verifies the fixed release checksum
+`aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d`
+against the [official release asset](https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64.sha256sum).
+It has a 30-minute job limit, uses the same owned-resource runner without a
+Collector, and uploads **only** the sanitizer-generated `build/public-summary.json`.
+An early failure produces a safe partial/failure summary; raw build files,
+kubeconfig and logs are never uploaded as artifacts. Each hosted execution is
+separate evidence and does not replace the recorded local measurements.
+
+Cleanup attempts are isolated: a timeout or missing tool is recorded by generic
+error type while later cleanup, owned-resource absence checks and result writing
+continue. Such failures make the final cleanup status fail closed. Deterministic
+tests exercise timeout and OS-error cases; the successful runtime example above
+remains tied to its original source hash.
