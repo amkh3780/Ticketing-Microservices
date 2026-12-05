@@ -20,7 +20,7 @@ describe("Security headers and rate limit", () => {
     const attempts = 120; // limit is 100/min
     let lastStatus = 200;
     for (let i = 0; i < attempts; i++) {
-      const res = await request(app).get("/api/users/healthz");
+      const res = await request(app).get("/api/users/currentuser");
       lastStatus = res.status;
       if (lastStatus === 429) break;
     }
