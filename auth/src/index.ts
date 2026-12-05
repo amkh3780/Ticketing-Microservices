@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 import { app } from './app';
+import { telemetry } from './observability/runtime';
+import { gracefulShutdown } from './observability/shutdown';
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
@@ -41,9 +43,12 @@ async function start() {
 
   await connectMongo(process.env.MONGO_URI!);
 
-  app.listen(PORT, () => {
+  const server = app.listen(PORT, () => {
     console.log(`Auth service listening on port ${PORT} !!!`);
   });
+  const shutdown = gracefulShutdown(server, [() => mongoose.disconnect(), () => telemetry?.shutdown()]);
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
 start().catch((e) => {
