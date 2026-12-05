@@ -9,6 +9,7 @@ import pino from "pino";
 import pinoHttp from "pino-http";
 import { randomUUID } from "crypto";
 import { telemetry } from './observability/runtime';
+import { healthRouter } from './health';
 
 import { currentUserRouter } from "./routes/current-user";
 import { signinRouter } from "./routes/signin";
@@ -50,6 +51,7 @@ app.use(
     credentials: true,
   })
 );
+app.use(healthRouter);
 app.use(json({ limit: "1mb" }));
 app.use(
   rateLimit({
@@ -72,10 +74,6 @@ app.use(currentUserRouter);
 app.use(signinRouter);
 app.use(signoutRouter);
 app.use(signupRouter);
-
-/** ===== TEMP: Infra test routes ===== */
-app.get('/api/users/healthz', (_req, res) => res.status(200).send({ status: 'ok' }));
-/** ===== END TEMP ===== */
 
 app.all("*", async (req, res) => {
   throw new NotFoundError();

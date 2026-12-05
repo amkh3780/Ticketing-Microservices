@@ -53,6 +53,13 @@ def validate(objects, *, ephemeral=False):
                 for probe in ("readinessProbe", "livenessProbe"):
                     if not container.get(probe):
                         errors.append(f"{name}/{cname}: missing {probe}")
+            if cname == "auth":
+                expected = {"readinessProbe": "/api/users/readyz",
+                            "livenessProbe": "/api/users/healthz",
+                            "startupProbe": "/api/users/healthz"}
+                for probe, path in expected.items():
+                    if container.get(probe, {}).get("httpGet", {}).get("path") != path:
+                        errors.append(f"{name}/{cname}: {probe} must use {path}")
             for env in container.get("env", []):
                 ref = env.get("valueFrom", {}).get("secretKeyRef")
                 if not ref or ref.get("optional"):
