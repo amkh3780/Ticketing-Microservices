@@ -1,0 +1,113 @@
+name: Reliability
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/reliability.yml'
+      - 'tools/reliability/**'
+      - 'auth/**'
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/reliability.yml'
+      - 'tools/reliability/**'
+      - 'auth/**'
+  workflow_dispatch:
+    inputs:
+      full_run:
+        description: 'Run the real disposable Kind rehearsal (synthetic auth/MongoDB)'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reliability-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  offline:
+    name: offline reliability contracts
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Check publication and cleanup failure boundaries
+        run: |
+          python3 -m unittest discover -s tools/reliability -p 'test_*.py'
+          python3 -m py_compile tools/reliability/run.py tools/reliability/public_summary.py
+      - name: Render isolated overlay
+        run: kubectl kustomize tools/reliability/k8s > "$RUNNER_TEMP/reliability-manifests.yaml"
+      - name: Validate the pinned k6 scenario without sending traffic
+        run: |
+          docker run --rm --network none \
+            -v "$PWD/tools/reliability:/scripts:ro" \
+            grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276 \
+            inspect -e BASE_URL=http://127.0.0.1:18080 --execution-requirements /scripts/load.js \
+            > "$RUNNER_TEMP/reliability-k6-inspection.json"
+
+  full:
+    name: manual Kind rehearsal
+    if: github.event_name == 'workflow_dispatch' && inputs.full_run
+    needs: offline
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      # Official v0.33.0 release checksum, independently verified before pinning.
+      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Download and verify the official Kind binary
+        run: |
+          curl --fail --location --max-time 120 \
+            https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
+            --output "$RUNNER_TEMP/ticketing-kind"
+          printf '%s  %s\n' "$KIND_SHA256" "$RUNNER_TEMP/ticketing-kind" | sha256sum --check -
+          chmod +x "$RUNNER_TEMP/ticketing-kind"
+      - name: Execute the isolated runtime rehearsal
+        run: python3 tools/reliability/run.py --kind "$RUNNER_TEMP/ticketing-kind"
+      - name: Produce only a safe public aggregate
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          output = Path('build/public-summary.json')
+          output.parent.mkdir(parents=True, exist_ok=True)
+          results = sorted(Path('build/reliability').glob('*/result.json'))
+          code = 1
+          if results:
+              code = subprocess.run([
+                  sys.executable, 'tools/reliability/public_summary.py',
+                  str(results[-1].parent), '--output', str(output),
+              ]).returncode
+          if code:
+              output.write_text(json.dumps({
+                  'source_commit': os.environ['GITHUB_SHA'],
+                  'passed': False, 'summary_complete': False,
+                  'runtime_result_available': bool(results),
+              }, indent=2) + '\n')
+              print('Runtime did not produce a complete sanitizable summary; raw metadata omitted.')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: reliability-public-summary-${{ github.run_id }}
+          path: build/public-summary.json
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 30
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels: {app: auth}
+  template:
+    metadata:
+      labels: {app: auth}
+    spec:
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: auth
+          image: ticketing-auth-reliability:local
+          imagePullPolicy: Never
+          ports:
+            - {name: http, containerPort: 3000}
+          env:
+            # Loopback HTTP demo; production must keep secure cookies/TLS.
+            - {name: NODE_ENV, value: development}
+            - {name: JWT_KEY, value: synthetic-rehearsal-only}
+            - {name: MONGO_URI, value: 'mongodb://mongo:27017/auth-rehearsal'}
+            - {name: LOG_LEVEL, value: silent}
+            - {name: OTEL_ENABLED, value: 'false'}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: '1', memory: 384Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          startupProbe:
+            httpGet: {path: /api/users/healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /api/users/readyz, port: http}
+            periodSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /api/users/healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth
+spec:
+  selector: {app: auth}
+  ports:
+    - {port: 3000, targetPort: http, name: http}
