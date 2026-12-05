@@ -1,0 +1,25 @@
+name: Feature
+description: Propose a focused, verifiable change to this fork.
+title: "feat: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and expected behavior
+      description: Explain who is affected and the concrete behavior to improve.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and acceptance criteria
+      description: Describe observable completion criteria and scope limits.
+    validations:
+      required: true
+  - type: textarea
+    id: validation
+    attributes:
+      label: Validation plan
+      description: Specify tests, representative workloads, and operational checks.
+    validations:
+      required: true
