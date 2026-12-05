@@ -1,0 +1,46 @@
+name: Observability demo
+
+on:
+  pull_request:
+    paths: ['auth/**', 'tools/observability/**', 'docs/AUTH_OBSERVABILITY.md', '.github/workflows/observability.yml']
+  push:
+    branches: [master]
+    paths: ['auth/**', 'tools/observability/**', 'docs/AUTH_OBSERVABILITY.md', '.github/workflows/observability.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: observability-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: auth/package-lock.json
+      - name: Install locked auth dependencies and build its production middleware
+        run: |
+          npm --prefix auth ci --no-audit --no-fund
+          npm --prefix auth run build
+      - name: Check alert rules and the real local telemetry pipeline
+        env:
+          DEMO_REPORT_PATH: ${{ runner.temp }}/observability-report.json
+        run: node tools/observability/check-stack.cjs
+      - name: Upload measured evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: observability-report
+          path: ${{ runner.temp }}/observability-report.json
+          if-no-files-found: warn
+          retention-days: 7
