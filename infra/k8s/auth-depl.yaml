@@ -34,11 +34,17 @@ spec:
               memory: "512Mi"
           readinessProbe:
             httpGet:
-              path: /api/users/healthz
+              path: /api/users/readyz
               port: 3000
             initialDelaySeconds: 5
             periodSeconds: 10
             failureThreshold: 6
+          startupProbe:
+            httpGet:
+              path: /api/users/healthz
+              port: 3000
+            periodSeconds: 3
+            failureThreshold: 60
           livenessProbe:
             httpGet:
               path: /api/users/healthz
