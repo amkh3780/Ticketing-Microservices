@@ -121,6 +121,15 @@ async function main() {
     flushed = true;
     assert.equal(receiverErrors.length, 0, receiverErrors[0]?.message);
     assert.equal(contextContinued, true, 'Active child span context must survive an async boundary');
+    const resources = payloads.flatMap(p => [
+      ...(p.body.resourceSpans || []), ...(p.body.resourceMetrics || []),
+    ]);
+    const instanceIds = resources.map(resource => resource.resource?.attributes?.find(
+      attribute => attribute.key === 'service.instance.id')?.value.stringValue);
+    assert.ok(instanceIds.length >= 2, 'Both metric and trace resources must be present');
+    assert.ok(instanceIds.every(id => /^[0-9a-f-]{36}$/.test(id || '')),
+      'Every export resource needs an instance UUID');
+    assert.equal(new Set(instanceIds).size, 1, 'This process must share one metric/trace instance identity');
     const spans = payloads.filter(p => p.path === '/v1/traces')
       .flatMap(p => p.body.resourceSpans || [])
       .flatMap(r => r.scopeSpans || [])
