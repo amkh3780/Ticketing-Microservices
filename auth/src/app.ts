@@ -8,6 +8,7 @@ import rateLimit from "express-rate-limit";
 import pino from "pino";
 import pinoHttp from "pino-http";
 import { randomUUID } from "crypto";
+import { telemetry } from './observability/runtime';
 
 import { currentUserRouter } from "./routes/current-user";
 import { signinRouter } from "./routes/signin";
@@ -16,6 +17,7 @@ import { signupRouter } from "./routes/signup";
 import { errorHandler, NotFoundError } from "@srayen-tickets/common";
 
 const app = express();
+if (telemetry) app.use(telemetry.middleware);
 app.set("trust proxy", true); //For Express to trust  the proxy of ingress-nginx
 
 const logger = pino({
