@@ -5,8 +5,8 @@ import { Order } from "../../models/order";
 import { OrderStatus } from "@srayen-tickets/common";
 import { stripe } from "../../stripe";
 import { Payment } from "../../models/payment";
+import { natsWrapper } from "../../nats-wrapper";
 
-// jest.mock("../../stripe.ts");
 
 it("returns a 400 when orderId is not a valid ObjectId", async () => {
   await request(app)
@@ -99,16 +99,11 @@ it("returns a 201 with valid inputs", async () => {
     .set("Cookie", global.signin(userId))
     .send({ token: 'tok_visa', orderId: order.id })
     .expect(201);
-  //Load charges (how : from Stripe documentation ):
-  const stripeCharges = await stripe.charges.list({ limit: 50 });
-
-  const stripeCharge = stripeCharges.data.find((charge) => {
-    return charge.amount === price * 100; //*100 for converting dollar to cents
-  });
-
-  expect(stripeCharge).toBeDefined();
-  
-  expect(stripeCharge?.currency).toEqual("usd");
+  expect(stripe.charges.create).toHaveBeenCalledWith(
+    { currency: "usd", amount: price * 100, source: "tok_visa" },
+    { idempotencyKey: order.id }
+  );
+  const stripeCharge = await (stripe.charges.create as jest.Mock).mock.results[0].value;
 
   const payment = await Payment.findOne({
     orderId: order.id,
@@ -139,4 +134,20 @@ it("returns a 400 on duplicate payments for the same order (idempotent)", async 
     .set("Cookie", global.signin(userId))
     .send({ token: "tok_visa", orderId: order.id })
     .expect(400);
+});
+
+// External gateway failures must not persist or publish a successful payment.
+it("does not save a payment when the gateway rejects the charge", async () => {
+  const userId = new mongoose.Types.ObjectId().toHexString();
+  const order = Order.build({
+    id: new mongoose.Types.ObjectId().toHexString(), userId, version: 0,
+    price: 10, status: OrderStatus.Created,
+  });
+  await order.save();
+  (stripe.charges.create as jest.Mock).mockRejectedValueOnce(new Error("gateway unavailable"));
+  await request(app).post("/api/payments")
+    .set("Cookie", global.signin(userId))
+    .send({ token: "tok_visa", orderId: order.id }).expect(400);
+  expect(await Payment.countDocuments()).toBe(0);
+  expect(natsWrapper.client.publish).not.toHaveBeenCalled();
 });
