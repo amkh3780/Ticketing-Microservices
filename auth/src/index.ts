@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { app } from './app';
 import { telemetry } from './observability/runtime';
+import { gracefulShutdown } from './observability/shutdown';
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
@@ -45,21 +46,7 @@ async function start() {
   const server = app.listen(PORT, () => {
     console.log(`Auth service listening on port ${PORT} !!!`);
   });
-  const shutdown = () => {
-    // Stop accepting requests before closing the database and flushing telemetry.
-    const deadline = setTimeout(() => process.exit(1), 10000);
-    deadline.unref();
-    server.close(async (error) => {
-      try {
-        await mongoose.disconnect();
-        await telemetry?.shutdown();
-        clearTimeout(deadline);
-        process.exit(error ? 1 : 0);
-      } catch {
-        process.exit(1);
-      }
-    });
-  };
+  const shutdown = gracefulShutdown(server, [() => mongoose.disconnect(), () => telemetry?.shutdown()]);
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
 }

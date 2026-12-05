@@ -7,7 +7,10 @@ const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIO
 /** No URLs, queries, headers, bodies, or user identifiers become attributes. */
 export function httpTelemetry(meter: Meter, tracer: Tracer): RequestHandler {
   const requests = meter.createCounter('http.server.request.count', { unit: '{request}' });
-  const duration = meter.createHistogram('http.server.request.duration', { unit: 's' });
+  const duration = meter.createHistogram('http.server.request.duration', {
+    unit: 's',
+    advice: { explicitBucketBoundaries: [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10] },
+  });
 
   return (req, res, next) => {
     const method = METHODS.has(req.method) ? req.method : '_OTHER';
