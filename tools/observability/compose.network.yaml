@@ -1,0 +1,7 @@
+# Optional override for hosts whose Docker auto-address pools are exhausted.
+# Choose a private subnet that overlaps neither host routes nor Docker networks.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${DEMO_SUBNET:?Set an unused private subnet for this isolated demo}

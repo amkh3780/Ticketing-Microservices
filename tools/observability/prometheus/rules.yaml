@@ -1,0 +1,48 @@
+groups:
+  - name: ticketing-auth
+    interval: 5s
+    rules:
+      - record: ticketing_auth:http_requests:rate2m
+        expr: sum(rate(http_server_request_count_total{service_name="ticketing-auth",http_route!~"/api/users/(healthz|readyz)"}[2m]))
+      - record: ticketing_auth:http_server_errors:rate2m
+        expr: sum(rate(http_server_request_count_total{service_name="ticketing-auth",http_route!~"/api/users/(healthz|readyz)",http_response_status_code=~"5.."}[2m])) or on() (0 * ticketing_auth:http_requests:rate2m)
+      - record: ticketing_auth:http_server_errors:ratio2m
+        expr: ticketing_auth:http_server_errors:rate2m / clamp_min(ticketing_auth:http_requests:rate2m, 0.001)
+      - record: ticketing_auth:http_request_duration:p95_2m
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="ticketing-auth",http_route!~"/api/users/(healthz|readyz)"}[2m])))
+      - alert: TicketingCollectorUnavailable
+        expr: up{job="auth-collector"} == 0 or absent(up{job="auth-collector"})
+        for: 30s
+        labels:
+          severity: critical
+          component: collector
+        annotations:
+          summary: Auth Collector cannot be scraped
+          description: Check the local Collector container, network and Prometheus scrape target before interpreting application panels.
+      - alert: TicketingAuthTelemetryMissing
+        expr: absent(http_server_request_count_total{service_name="ticketing-auth"}) and on() (up{job="auth-collector"} == 1)
+        for: 1m
+        labels:
+          severity: warning
+          service: ticketing-auth
+        annotations:
+          summary: Auth request telemetry is missing
+          description: Collector is reachable but has no auth request series. Check OTLP configuration and service health; send a probe after startup. Exporter series expire after 60 seconds without updates.
+      - alert: TicketingAuthServerErrorRatioHigh
+        expr: (ticketing_auth:http_server_errors:ratio2m > 0.05) and on() (ticketing_auth:http_requests:rate2m > 0.5)
+        for: 2m
+        labels:
+          severity: warning
+          service: ticketing-auth
+        annotations:
+          summary: Auth server error ratio exceeds the demo threshold
+          description: More than 5 percent of non-probe requests returned 5xx for two minutes at more than 0.5 requests per second. Inspect the response breakdown and recent changes.
+      - alert: TicketingAuthLatencyHigh
+        expr: (ticketing_auth:http_request_duration:p95_2m > 0.5) and on() (ticketing_auth:http_requests:rate2m > 0.5)
+        for: 2m
+        labels:
+          severity: warning
+          service: ticketing-auth
+        annotations:
+          summary: Auth p95 latency exceeds the demo threshold
+          description: Estimated non-probe p95 exceeded 0.5 seconds for two minutes at more than 0.5 requests per second. Inspect application and database latency before changing capacity.
