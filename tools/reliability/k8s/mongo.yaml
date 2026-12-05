@@ -25,14 +25,15 @@ spec:
             - {containerPort: 27017, name: mongo}
           resources:
             requests: {cpu: 100m, memory: 256Mi}
-            limits: {cpu: '1', memory: 512Mi}
+            limits: {cpu: '1', memory: 768Mi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
           readinessProbe:
             exec:
               command: [mongosh, --quiet, --eval, 'quit(db.adminCommand({ping:1}).ok ? 0 : 1)']
-            periodSeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 3
             failureThreshold: 10
           volumeMounts:
             - {name: database, mountPath: /data/db}

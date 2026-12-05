@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import ipaddress
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import sys
 import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,6 +89,8 @@ def main():
     state = {
         'run_id': run_id, 'started_at': datetime.now(timezone.utc).isoformat(),
         'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
+        'source_tree_dirty': bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True).strip()),
+        'runner_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         'kind': kind_version, 'node_image': NODE, 'load_image': K6,
         'cluster': cluster, 'context': context, 'namespace': namespace,
         'scope': 'auth plus ephemeral MongoDB only; 1 iteration/s synthetic signin/session rehearsal',
@@ -120,7 +124,11 @@ def main():
                            '--namespace', namespace, *command], **kwargs)
 
     def json_status(path):
-        with urlopen('http://127.0.0.1:' + str(port) + path, timeout=5) as response:
+        try:
+            response = urlopen('http://127.0.0.1:' + str(port) + path, timeout=5)
+        except HTTPError as error:
+            response = error
+        with response:
             return response.status, json.load(response)
 
     def smoke(label):
@@ -128,7 +136,7 @@ def main():
         assert json_status('/api/users/healthz')[0] == 200
         assert json_status('/api/users/readyz')[0] == 200
         payload = json.dumps({'email': 'smoke-' + suffix + '@example.invalid', 'password': 'synthetic-test-only'}).encode()
-        endpoint = '/api/users/signup' if label == 'baseline' else '/api/users/signin'
+        endpoint = '/api/users/signup' if label in ('baseline', 'database_recovery') else '/api/users/signin'
         request = Request('http://127.0.0.1:' + str(port) + endpoint, data=payload,
                           headers={'content-type': 'application/json'}, method='POST')
         with urlopen(request, timeout=10) as response:
@@ -239,6 +247,45 @@ def main():
         summary = json.loads((out / 'k6-summary.json').read_text())
         state['load_thresholds'] = {name: value['thresholds'] for name, value in summary['metrics'].items() if 'thresholds' in value}
         assert all(result['ok'] for metric in state['load_thresholds'].values() for result in metric.values())
+        # A separate dependency-loss scenario follows the thresholded rollout load.
+        # Do not mix an intentional database outage into the no-error rollout SLO.
+        baseline_pods = json.loads(kubectl('auth-before-db-loss', 'get', 'pods', '-l', 'app=auth', '-o', 'json').stdout)
+        def active_auth(pods):
+            return {p['metadata']['uid']: sum(c.get('restartCount', 0) for c in p.get('status', {}).get('containerStatuses', []))
+                    for p in pods['items'] if not p['metadata'].get('deletionTimestamp')
+                    and any(c['type'] == 'Ready' and c['status'] == 'True' for c in p.get('status', {}).get('conditions', []))}
+        before_auth = active_auth(baseline_pods)
+        assert len(before_auth) == 1, 'Expected exactly one ready auth pod before database fault'
+        loss_start = time.monotonic()
+        kubectl('stop-own-mongo', 'scale', 'deployment/mongo', '--replicas=0')
+        deadline = time.monotonic() + 90
+        while json_status('/api/users/readyz')[0] != 503:
+            assert json_status('/api/users/healthz')[0] == 200
+            if time.monotonic() > deadline:
+                raise RuntimeError('Readiness did not detect database loss within 90 seconds')
+            time.sleep(1)
+        assert json_status('/api/users/healthz')[0] == 200
+        state['database_loss_detection_seconds'] = round(time.monotonic() - loss_start, 3)
+        kubectl('verify-unavailable-on-db-loss', 'wait', '--for=condition=Available=false', 'deployment/auth', '--timeout=20s', timeout=30)
+        kubectl('db-loss-auth-pods', 'get', 'pods', '-l', 'app=auth', '-o', 'json')
+        restore_start = time.monotonic()
+        kubectl('restore-own-mongo', 'scale', 'deployment/mongo', '--replicas=1')
+        kubectl('wait-restored-mongo', 'rollout', 'status', 'deployment/mongo', '--timeout=90s', timeout=105)
+        deadline = time.monotonic() + 90
+        while json_status('/api/users/readyz')[0] != 200:
+            assert json_status('/api/users/healthz')[0] == 200
+            if time.monotonic() > deadline:
+                raise RuntimeError('Readiness did not recover within 90 seconds of MongoDB restore')
+            time.sleep(1)
+        kubectl('wait-auth-after-db-restore', 'rollout', 'status', 'deployment/auth', '--timeout=30s', timeout=45)
+        smoke('database_recovery')
+        state['database_restore_to_verified_recovery_seconds'] = round(time.monotonic() - restore_start, 3)
+        recovered_pods = json.loads(kubectl('auth-after-db-recovery', 'get', 'pods', '-l', 'app=auth', '-o', 'json').stdout)
+        after_auth = active_auth(recovered_pods)
+        assert before_auth == after_auth, 'Dependency failure unexpectedly replaced or restarted auth'
+        state['auth_pods_before_database_loss'] = before_auth
+        state['auth_pods_after_database_recovery'] = after_auth
+        state['auth_restarts_during_database_scenario'] = 0
         state['passed'] = True
     except Exception as error:
         state['error'] = str(error)
@@ -272,6 +319,19 @@ def main():
         if built and not args.keep_cluster:
             result = run('remove-own-image-tag', ['docker', 'image', 'rm', image], check=False)
             state['image_cleanup_exit'] = result.returncode
+        state['kept_resources'] = args.keep_cluster
+        if not args.keep_cluster:
+            # Verify absence rather than trusting delete command exit statuses.
+            nodes = run('verify-no-own-nodes', ['docker', 'ps', '-aq', '--filter', 'label=io.x-k8s.kind.cluster=' + cluster], check=False)
+            networks = run('verify-no-own-network', ['docker', 'network', 'ls', '--format', '{{.Name}}'], check=False)
+            images = run('verify-no-own-image-tag', ['docker', 'image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'], check=False)
+            clean = (nodes.returncode == networks.returncode == images.returncode == 0
+                     and not nodes.stdout.strip() and cluster not in networks.stdout.splitlines()
+                     and image not in images.stdout.splitlines())
+            state['cleanup_verified'] = clean
+            if not clean:
+                state['passed'] = False
+                state['cleanup_error'] = 'Could not verify absence of all demo-owned nodes/network/image tag'
         state['finished_at'] = datetime.now(timezone.utc).isoformat()
         (out / 'result.json').write_text(json.dumps(state, indent=2) + '\n')
         print(f'Evidence: {out / "result.json"}; passed={state["passed"]}', flush=True)
