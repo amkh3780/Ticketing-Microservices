@@ -9,14 +9,17 @@ declare global {
 //Trick:anything tries to import that filel =>JEST will redirect it to the file inside __mock__ directory
 jest.mock("../nats-wrapper.ts");
 
-let mongo: any;
+let mongo: MongoMemoryServer;
 //This will starts before Testing ...
 
 beforeAll(async () => {
   //reset mock function
   jest.clearAllMocks();
   process.env.JWT_KEY = "anything"; //This line to prevent The necessity of ENV var
-  const mongo = new MongoMemoryServer();
+  mongo = new MongoMemoryServer({
+    binary: { version: process.env.MONGOMS_VERSION || "7.0.14" },
+    instance: { storageEngine: "wiredTiger" },
+  });
   await mongo.start(); //Start the MongoDB instance
   const mongoUri = await mongo.getUri(); //Get URL to connect to it
   await mongoose.connect(mongoUri);
@@ -33,8 +36,8 @@ beforeEach(async () => {
 
 //THIS will starts after All Tests ...
 afterAll(async () => {
-  await mongo?.stop();
   await mongoose.connection.close();
+  await mongo?.stop();
 });
 
 global.signin = () => {
