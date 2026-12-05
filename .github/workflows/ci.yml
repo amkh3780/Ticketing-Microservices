@@ -45,6 +45,14 @@ jobs:
       - name: Unit and service tests (no external payment API)
         if: matrix.service != 'client'
         run: npm run test:ci
+      - name: Verify real OTLP trace and metric exports
+        if: matrix.service == 'auth'
+        working-directory: .
+        run: node tools/observability/otlp-smoke.cjs
+      - name: Build auth runtime image
+        if: matrix.service == 'auth'
+        working-directory: .
+        run: docker build --tag ticketing-auth:ci auth
 
   manifests:
     name: manifests
