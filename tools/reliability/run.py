@@ -23,6 +23,15 @@ K6 = 'grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6
 MONGO = 'mongo:7.0.14'
 
 
+def attempt_cleanup(label, operation, failures):
+    """An individual cleanup failure must not skip later cleanup or evidence."""
+    try:
+        return operation()
+    except Exception as error:
+        failures.append({'step': label, 'error_type': type(error).__name__})
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--kind', default=shutil.which('kind'), help='Kind >= 0.33 binary')
@@ -45,8 +54,9 @@ def main():
     if args.otel_endpoint and args.collector_container:
         parser.error('Choose either an explicit endpoint or the owned demo Collector')
     subnet = ipaddress.ip_network(args.docker_subnet)
-    if not subnet.is_private or subnet.prefixlen < 24:
-        parser.error('Use a private Docker subnet no larger than /24')
+    rfc1918 = [ipaddress.ip_network(c) for c in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]
+    if subnet.version != 4 or subnet.prefixlen < 24 or not any(subnet.subnet_of(parent) for parent in rfc1918):
+        parser.error('Use an RFC1918 IPv4 Docker subnet no larger than /24')
     network_ids = subprocess.check_output(['docker', 'network', 'ls', '-q'], text=True).split()
     occupied = []
     if network_ids:
@@ -211,7 +221,7 @@ def main():
         smoke('baseline')
         load_log = open(out / 'k6.log', 'w')
         load = subprocess.Popen(['docker', 'run', '--rm', '--name', load_name, '--network', 'host',
-                                 '--cpus', '0.5', '--memory', '256m', '--user', f'{os.getuid()}:{os.getgid()}',
+                                 '--label', 'ticketing-rehearsal=' + run_id, '--cpus', '0.5', '--memory', '256m', '--user', f'{os.getuid()}:{os.getgid()}',
                                  '-e', f'BASE_URL=http://127.0.0.1:{port}', '-e', 'RUN_ID=' + suffix,
                                  '-v', str(ROOT / 'tools/reliability') + ':/scripts:ro',
                                  '-v', str(out) + ':/results', K6, 'run', '/scripts/load.js'],
@@ -294,44 +304,54 @@ def main():
             kubectl('failure-pods', 'get', 'pods', '-o', 'wide', check=False)
             kubectl('failure-events', 'get', 'events', '--sort-by=.lastTimestamp', check=False)
     finally:
+        cleanup_failures = []
+        def safe(label, operation):
+            return attempt_cleanup(label, operation, cleanup_failures)
         if load and load.poll() is None:
-            run('stop-own-load', ['docker', 'rm', '-f', load_name], check=False)
-            load.wait(timeout=15)
+            safe('stop-own-load', lambda: run('stop-own-load', ['docker', 'rm', '-f', load_name], check=False))
+            safe('wait-own-load', lambda: load.wait(timeout=15))
         if forward and forward.poll() is None:
-            forward.terminate()
-            try:
-                forward.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                forward.kill()
+            safe('terminate-port-forward', forward.terminate)
+            if safe('wait-port-forward', lambda: forward.wait(timeout=10)) is None:
+                safe('kill-port-forward', forward.kill)
+                safe('reap-port-forward', lambda: forward.wait(timeout=5))
         if forward_log:
-            forward_log.close()
+            safe('close-forward-log', forward_log.close)
         if load_log:
-            load_log.close()
+            safe('close-load-log', load_log.close)
         if created and not args.keep_cluster:
-            result = run('delete-own-kind', [args.kind, 'delete', 'cluster', '--name', cluster,
-                                           '--kubeconfig', str(kubeconfig)], check=False, timeout=120, env=kind_env)
-            state['cluster_cleanup_exit'] = result.returncode
+            result = safe('delete-own-kind', lambda: run('delete-own-kind',
+                [args.kind, 'delete', 'cluster', '--name', cluster, '--kubeconfig', str(kubeconfig)],
+                check=False, timeout=120, env=kind_env))
+            state['cluster_cleanup_exit'] = result.returncode if result else None
         if collector_attached and not args.keep_cluster:
-            run('detach-demo-collector', ['docker', 'network', 'disconnect', cluster, args.collector_container], check=False)
+            safe('detach-demo-collector', lambda: run('detach-demo-collector',
+                ['docker', 'network', 'disconnect', cluster, args.collector_container], check=False))
         if network_created and not args.keep_cluster:
-            result = run('remove-own-network', ['docker', 'network', 'rm', cluster], check=False)
-            state['network_cleanup_exit'] = result.returncode
+            result = safe('remove-own-network', lambda: run('remove-own-network', ['docker', 'network', 'rm', cluster], check=False))
+            state['network_cleanup_exit'] = result.returncode if result else None
         if built and not args.keep_cluster:
-            result = run('remove-own-image-tag', ['docker', 'image', 'rm', image], check=False)
-            state['image_cleanup_exit'] = result.returncode
+            result = safe('remove-own-image-tag', lambda: run('remove-own-image-tag', ['docker', 'image', 'rm', image], check=False))
+            state['image_cleanup_exit'] = result.returncode if result else None
         state['kept_resources'] = args.keep_cluster
         if not args.keep_cluster:
-            # Verify absence rather than trusting delete command exit statuses.
-            nodes = run('verify-no-own-nodes', ['docker', 'ps', '-aq', '--filter', 'label=io.x-k8s.kind.cluster=' + cluster], check=False)
-            networks = run('verify-no-own-network', ['docker', 'network', 'ls', '--format', '{{.Name}}'], check=False)
-            images = run('verify-no-own-image-tag', ['docker', 'image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'], check=False)
-            clean = (nodes.returncode == networks.returncode == images.returncode == 0
-                     and not nodes.stdout.strip() and cluster not in networks.stdout.splitlines()
-                     and image not in images.stdout.splitlines())
+            # Restrict evidence queries to owned resources; do not list user resources.
+            nodes = safe('verify-no-own-nodes', lambda: run('verify-no-own-nodes',
+                ['docker', 'ps', '-aq', '--filter', 'label=io.x-k8s.kind.cluster=' + cluster], check=False))
+            loads = safe('verify-no-own-load', lambda: run('verify-no-own-load',
+                ['docker', 'ps', '-aq', '--filter', 'label=ticketing-rehearsal=' + run_id], check=False))
+            networks = safe('verify-no-own-network', lambda: run('verify-no-own-network',
+                ['docker', 'network', 'ls', '--filter', 'name=^' + cluster + '$', '--format', '{{.Name}}'], check=False))
+            images = safe('verify-no-own-image-tag', lambda: run('verify-no-own-image-tag',
+                ['docker', 'image', 'ls', '--filter', 'reference=' + image, '--format', '{{.Repository}}:{{.Tag}}'], check=False))
+            clean = (not cleanup_failures and all(r is not None and r.returncode == 0 for r in [nodes, loads, networks, images])
+                     and not nodes.stdout.strip() and not loads.stdout.strip()
+                     and not networks.stdout.strip() and not images.stdout.strip())
             state['cleanup_verified'] = clean
             if not clean:
                 state['passed'] = False
-                state['cleanup_error'] = 'Could not verify absence of all demo-owned nodes/network/image tag'
+                state['cleanup_error'] = 'Could not verify absence of all demo-owned resources'
+        state['cleanup_failures'] = cleanup_failures
         state['finished_at'] = datetime.now(timezone.utc).isoformat()
         (out / 'result.json').write_text(json.dumps(state, indent=2) + '\n')
         print(f'Evidence: {out / "result.json"}; passed={state["passed"]}', flush=True)
