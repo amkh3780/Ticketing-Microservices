@@ -1,4 +1,3 @@
-import { resourceFromAttributes } from '@opentelemetry/resources';
 import { metrics, trace } from '@opentelemetry/api';
 import { PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { NodeSDK } from '@opentelemetry/sdk-node';
@@ -7,6 +6,7 @@ import { BatchSpanProcessor, ParentBasedSampler, TraceIdRatioBasedSampler } from
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
 import { httpTelemetry } from './http-telemetry';
+import { createTelemetryResource } from './resource';
 
 export function startTelemetry(env: NodeJS.ProcessEnv = process.env) {
   if (env.OTEL_ENABLED !== 'true') return undefined;
@@ -14,7 +14,7 @@ export function startTelemetry(env: NodeJS.ProcessEnv = process.env) {
   if (!Number.isFinite(ratio) || ratio < 0 || ratio > 1) {
     throw new Error('OTEL_AUTH_TRACE_SAMPLE_RATIO must be between 0 and 1');
   }
-  const resource = resourceFromAttributes({ 'service.name': 'ticketing-auth' });
+  const resource = createTelemetryResource();
   // The official exporters honor standard OTEL_EXPORTER_OTLP_* variables.
   const sdk = new NodeSDK({
     resource,
