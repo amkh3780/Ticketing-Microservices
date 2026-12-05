@@ -99,3 +99,45 @@ application logs. `LOG_LEVEL=silent` suppresses request logging in this demo.
 Passing this small one-host rehearsal establishes only the stated scenarios. It
 does not establish production availability, capacity, backup recovery, distributed
 correctness, a production SLO or reliability of the other ticketing services.
+
+## Executed example: 2026-12-05
+
+The [public aggregate](evidence/2026-12-05-summary.json) records an actual run from
+clean commit `13aaa0d`, with Kubernetes 1.34.11 / Kind 0.33.0 and k6 2.4.0. Full raw
+proof remains in the local ignored build directory. The published file omits
+private addresses, resource/image/pod identifiers, command arguments, environment,
+filesystem paths, logs and kubeconfig. A fixed whitelist retains only numeric
+measurements, check booleans, generic step labels and public source hashes.
+
+| Observation | Result in this local run |
+| --- | --- |
+| Thresholded HTTP requests | 63 |
+| Functional checks | 62 passed / 0 failed |
+| HTTP errors / dropped iterations | 0 / 0 |
+| HTTP latency p95 / p99 | 46.686 ms / 49.531 ms |
+| Intended rollout failure | Missing local image; rollout status nonzero |
+| Explicit undo to authenticated smoke confirmation | 0.164 s |
+| MongoDB pod stop to readiness 503, liveness 200 | 1.077 s |
+| MongoDB restart to fresh authenticated smoke | 8.016 s |
+| Auth identity through the database scenario | Same ready-pod UID; 0 restarts |
+| Owned node/network/image cleanup | Absence verified |
+
+The fast undo confirmation reused the preexisting ready replica and its pinned
+port-forward tunnel. It is not outage duration or proof of Service/ingress
+failover. Database-loss detection followed a graceful local MongoDB pod stop;
+a stalled network partition can have a different driver detection delay. These
+observations establish this one small synthetic run, not a production SLO.
+The optional local Collector received auth telemetry during the run; dashboards
+and alert behavior are maintained separately under `tools/observability`.
+
+Generate the safe publication boundary locally or in CI; upload only its output:
+
+```sh
+python3 tools/reliability/public_summary.py build/reliability/<run-id> \
+  --output build/public-summary.json
+python3 -m unittest discover -s tools/reliability -p 'test_*.py'
+```
+
+The publication tests inject arbitrary private metadata and non-numeric values to
+ensure unexpected raw fields are dropped and invalid aggregate types fail closed.
+Never upload the whole `build/reliability` directory as a public CI artifact.

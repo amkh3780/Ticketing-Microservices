@@ -1,0 +1,238 @@
+{
+  "executed_date": "2026-12-05",
+  "source_commit": "13aaa0d2ac47b0bd63aa7e7be71b4dca4509911f",
+  "source_tree_dirty": false,
+  "runner_sha256": "67aac27f67c76b94741b293962187d1c4984b28a35927076b0f4cbb0ebd53ace",
+  "scope": "Local auth and ephemeral MongoDB; direct pod tunnel, not Service/ingress load balancing",
+  "passed": true,
+  "cleanup_verified": true,
+  "missing_local_image_observed": true,
+  "rollout_failure_exit_code": 1,
+  "auth_pod_identity_preserved": true,
+  "auth_restarts_during_database_scenario": 0,
+  "publication_note": "Whitelisted aggregate checks only; raw evidence, addresses, resource IDs/names, commands, environment, paths and kubeconfig remain local.",
+  "rollback_to_verified_recovery_seconds": 0.164,
+  "database_loss_detection_seconds": 1.077,
+  "database_restore_to_verified_recovery_seconds": 8.016,
+  "smoke_checks": {
+    "baseline_smoke": {
+      "passed": true,
+      "seconds": 0.104
+    },
+    "recovery_smoke": {
+      "passed": true,
+      "seconds": 0.049
+    },
+    "database_recovery_smoke": {
+      "passed": true,
+      "seconds": 0.071
+    }
+  },
+  "load": {
+    "http_reqs": {
+      "values": {
+        "count": 63,
+        "rate": 2.0931635341403267
+      }
+    },
+    "checks": {
+      "values": {
+        "rate": 1,
+        "passes": 62,
+        "fails": 0
+      },
+      "thresholds": {
+        "rate==1": {
+          "ok": true
+        }
+      }
+    },
+    "http_req_failed": {
+      "values": {
+        "rate": 0
+      },
+      "thresholds": {
+        "rate<0.01": {
+          "ok": true
+        }
+      }
+    },
+    "http_req_duration": {
+      "values": {
+        "min": 1.222586,
+        "med": 40.402436,
+        "max": 49.701936,
+        "p(90)": 45.0778758,
+        "p(95)": 46.6857444,
+        "p(99)": 49.531040440000005,
+        "avg": 22.865953634920636
+      },
+      "thresholds": {
+        "p(95)<500": {
+          "ok": true
+        },
+        "p(99)<1000": {
+          "ok": true
+        }
+      }
+    },
+    "dropped_iterations": {
+      "values": {
+        "count": 0,
+        "rate": 0
+      },
+      "thresholds": {
+        "count==0": {
+          "ok": true
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "step": "build-auth-image",
+      "seconds": 1.005,
+      "exit_code": 0
+    },
+    {
+      "step": "pull-mongo",
+      "seconds": 3.943,
+      "exit_code": 0
+    },
+    {
+      "step": "pull-k6",
+      "seconds": 0.93,
+      "exit_code": 0
+    },
+    {
+      "step": "create-own-network",
+      "seconds": 0.055,
+      "exit_code": 0
+    },
+    {
+      "step": "attach-demo-collector",
+      "seconds": 0.045,
+      "exit_code": 0
+    },
+    {
+      "step": "create-kind",
+      "seconds": 29.851,
+      "exit_code": 0
+    },
+    {
+      "step": "load-local-images",
+      "seconds": 39.701,
+      "exit_code": 0
+    },
+    {
+      "step": "create-namespace",
+      "seconds": 0.057,
+      "exit_code": 0
+    },
+    {
+      "step": "apply-demo",
+      "seconds": 0.176,
+      "exit_code": 0
+    },
+    {
+      "step": "set-local-image",
+      "seconds": 0.058,
+      "exit_code": 0
+    },
+    {
+      "step": "enable-demo-telemetry",
+      "seconds": 0.055,
+      "exit_code": 0
+    },
+    {
+      "step": "wait-mongo",
+      "seconds": 1.444,
+      "exit_code": 0
+    },
+    {
+      "step": "wait-auth",
+      "seconds": 1.672,
+      "exit_code": 0
+    },
+    {
+      "step": "inject-missing-image",
+      "seconds": 0.052,
+      "exit_code": 0
+    },
+    {
+      "step": "expect-failed-rollout",
+      "seconds": 12.048,
+      "exit_code": 1
+    },
+    {
+      "step": "rollback",
+      "seconds": 0.064,
+      "exit_code": 0
+    },
+    {
+      "step": "wait-recovery",
+      "seconds": 0.051,
+      "exit_code": 0
+    },
+    {
+      "step": "stop-own-mongo",
+      "seconds": 0.064,
+      "exit_code": 0
+    },
+    {
+      "step": "verify-unavailable-on-db-loss",
+      "seconds": 2.174,
+      "exit_code": 0
+    },
+    {
+      "step": "restore-own-mongo",
+      "seconds": 0.048,
+      "exit_code": 0
+    },
+    {
+      "step": "wait-restored-mongo",
+      "seconds": 1.411,
+      "exit_code": 0
+    },
+    {
+      "step": "wait-auth-after-db-restore",
+      "seconds": 0.45,
+      "exit_code": 0
+    },
+    {
+      "step": "delete-own-kind",
+      "seconds": 1.769,
+      "exit_code": 0
+    },
+    {
+      "step": "detach-demo-collector",
+      "seconds": 0.339,
+      "exit_code": 0
+    },
+    {
+      "step": "remove-own-network",
+      "seconds": 0.184,
+      "exit_code": 0
+    },
+    {
+      "step": "remove-own-image-tag",
+      "seconds": 0.016,
+      "exit_code": 0
+    },
+    {
+      "step": "verify-no-own-nodes",
+      "seconds": 0.015,
+      "exit_code": 0
+    },
+    {
+      "step": "verify-no-own-network",
+      "seconds": 0.015,
+      "exit_code": 0
+    },
+    {
+      "step": "verify-no-own-image-tag",
+      "seconds": 0.033,
+      "exit_code": 0
+    }
+  ]
+}
