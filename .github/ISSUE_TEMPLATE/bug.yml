@@ -1,0 +1,24 @@
+name: Bug report
+description: Report a reproducible application, CI, or deployment failure.
+title: "fix: "
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction and environment
+      description: Include commands, commit, runtime versions, and sanitized logs.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: validation
+    attributes:
+      label: Regression check
+      description: Explain how a fix should be verified. Do not include secrets.
+    validations:
+      required: true
